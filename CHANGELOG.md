@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-11-30
+
 ### Changed
 
 - The public API mirrors protomol's pipeline and names (D43): `from_geometry` or `from_ts_geometries` gives a `Graph`, `low_t` its stereo candidates (a `StereoGraph`), `with_parities` their local parities from a geometry, and `canonical_string` the string and the atom map. amchi doesn't depend on protomol.
