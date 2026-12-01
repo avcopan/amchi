@@ -23,7 +23,9 @@ class IllDefinedParityError(AmchiError):
         ...     symbols=["C", "H", "F", "Cl", "Br"],
         ...     coordinates=[[0, 0, 0], [1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]],
         ... )
-        >>> amchi.from_geometry(flat)  # doctest: +IGNORE_EXCEPTION_DETAIL
+        >>> graph = amchi.low_t(amchi.from_geometry(flat))
+        >>> graph = amchi.with_parities(graph, flat)
+        >>> amchi.canonical_string(graph)  # doctest: +IGNORE_EXCEPTION_DETAIL
         Traceback (most recent call last):
             ...
         amchi._types.IllDefinedParityError: ...
@@ -38,7 +40,7 @@ class GeometryLike(Protocol):
         >>> from types import SimpleNamespace
         >>> helium = SimpleNamespace(symbols=["He"], coordinates=[[0, 0, 0]])
         >>> amchi.from_geometry(helium)
-        'AMChI=2S/He'
+        Graph(symbols=('He',), bonds=(), breaking=(), forming=(), charge=0)
     """
 
     @property
@@ -67,8 +69,8 @@ class Connectivity(BaseModel, frozen=True):
     the product `bonds + forming`. Each pair is sorted to `(i, j)` with `i < j`.
 
     Examples:
-        >>> import amchi
-        >>> amchi.Connectivity(bonds=[[1, 0], [0, 2]]).bonds
+        >>> from amchi._types import Connectivity
+        >>> Connectivity(bonds=[[1, 0], [0, 2]]).bonds
         ((0, 1), (0, 2))
     """
 
@@ -113,8 +115,8 @@ class Candidates(BaseModel, frozen=True):
     reading the TS reversed uses them. Each of its keys is also a key of `atoms`.
 
     Examples:
-        >>> import amchi
-        >>> candidates = amchi.Candidates(bonds={(3, 1): ([4], [0, 5])})
+        >>> from amchi._types import Candidates
+        >>> candidates = Candidates(bonds={(3, 1): ([4], [0, 5])})
         >>> candidates.bonds
         {(1, 3): ((0, 5), (4,))}
     """
@@ -160,3 +162,140 @@ class Candidates(BaseModel, frozen=True):
 
 def _distinct(*atoms: int) -> bool:
     return len(set(atoms)) == len(atoms) and min(atoms) >= 0
+
+
+class UnsupportedChargeError(AmchiError):
+    """A charged graph: formal charges are out of scope.
+
+    Examples:
+        >>> import amchi
+        >>> hydroxide = amchi.Graph(symbols=["O", "H"], bonds=[(0, 1)], charge=-1)
+        >>> amchi.low_t(hydroxide)  # doctest: +IGNORE_EXCEPTION_DETAIL
+        Traceback (most recent call last):
+            ...
+        amchi._types.UnsupportedChargeError: ...
+    """
+
+
+class AtomStereo(BaseModel, frozen=True):
+    """The stereo of an atom candidate: its neighbors and its local parity.
+
+    A TS atom that is a candidate on both sides with different neighbors (D26) also has
+    its product-side neighbors and their local parity, used when the TS is read
+    reversed. A parity is `None` until it is read, or if it is ill-defined.
+
+    Examples:
+        >>> import amchi
+        >>> amchi.AtomStereo(neighbors=(1, 2, 3, 4), parity=True).parity
+        True
+    """
+
+    neighbors: tuple[int, ...]
+    parity: bool | None = None
+    reverse_neighbors: tuple[int, ...] | None = None
+    reverse_parity: bool | None = None
+
+
+class BondStereo(BaseModel, frozen=True):
+    """The stereo of a bond candidate: the neighbors of each end and a parity table.
+
+    `parities[i][j]` is the local parity with `neighbors[0][i]` and `neighbors[1][j]`
+    as the reference neighbors (D27); `None` until it is read, or if it is ill-defined.
+
+    Examples:
+        >>> import amchi
+        >>> amchi.BondStereo(neighbors=((0,), (3,)), parities=((True,),)).parities
+        ((True,),)
+    """
+
+    neighbors: tuple[tuple[int, ...], tuple[int, ...]]
+    parities: tuple[tuple[bool | None, ...], ...]
+
+
+class GraphLike(Protocol):
+    """Anything with protomol's graph fields: `symbols` and `bonds`.
+
+    `breaking`, `forming` (empty for a species) and `charge` (0) are read if present,
+    so a protomol `MolGraph` or `ReactionGraph` is one. Nothing else is read.
+    """
+
+    @property
+    def symbols(self) -> Sequence[str]:
+        """The atomic symbols."""
+        ...
+
+    @property
+    def bonds(self) -> Sequence[Sequence[int]]:
+        """Every bond, as pairs of atom indices."""
+        ...
+
+
+class Graph(BaseModel, frozen=True):
+    """A species or TS graph, with protomol's field names and bond convention.
+
+    `bonds` is every bond; `breaking` and `forming` are disjoint subsets of it (empty
+    for a species): the reactant side is `bonds` without `forming`, the product side
+    `bonds` without `breaking`. Hydrogens are explicit. Each pair is sorted.
+
+    Examples:
+        >>> import amchi
+        >>> graph = amchi.Graph(
+        ...     symbols=["H", "H", "H"],
+        ...     bonds=[(1, 0), (1, 2)],
+        ...     breaking=[(0, 1)],
+        ...     forming=[(2, 1)],
+        ... )
+        >>> graph.bonds, graph.forming
+        (((0, 1), (1, 2)), ((1, 2),))
+    """
+
+    symbols: tuple[str, ...]
+    bonds: tuple[Bond, ...]
+    breaking: tuple[Bond, ...] = ()
+    forming: tuple[Bond, ...] = ()
+    charge: int = 0
+
+    @field_validator("bonds", "breaking", "forming", mode="before")
+    @classmethod
+    def _sort(cls, pairs: Any) -> Any:  # noqa: ANN401
+        try:
+            return tuple(sorted(_sorted_pair(pair) for pair in pairs))
+        except TypeError:
+            return pairs  # left for pydantic to reject
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        for pairs in (self.bonds, self.breaking, self.forming):
+            if len(set(pairs)) != len(pairs):
+                msg = f"Bonds listed more than once: {pairs}"
+                raise ValueError(msg)
+        for i, j in self.bonds:
+            if i < 0 or i == j or j >= len(self.symbols):
+                msg = f"Invalid bond: {(i, j)}"
+                raise ValueError(msg)
+        breaking, forming = set(self.breaking), set(self.forming)
+        if not (breaking | forming) <= set(self.bonds) or breaking & forming:
+            msg = "Breaking and forming bonds must be disjoint subsets of the bonds"
+            raise ValueError(msg)
+        return self
+
+
+class StereoGraph(Graph, frozen=True):
+    """A graph with its stereo candidates and their local parities.
+
+    `atom_stereo` maps an atom candidate to its stereo, and `bond_stereo` a bond
+    candidate (one of `bonds`) to its stereo. A parity is `None` until
+    `with_parities` reads it, or if it is ill-defined.
+
+    Examples:
+        >>> import amchi
+        >>> # FN=NF
+        >>> graph = amchi.Graph(
+        ...     symbols=["F", "N", "N", "F"], bonds=[(0, 1), (1, 2), (2, 3)]
+        ... )
+        >>> amchi.low_t(graph).bond_stereo
+        {(1, 2): BondStereo(neighbors=((0,), (3,)), parities=((None,),))}
+    """
+
+    atom_stereo: dict[int, AtomStereo] = Field(default_factory=dict)
+    bond_stereo: dict[Bond, BondStereo] = Field(default_factory=dict)

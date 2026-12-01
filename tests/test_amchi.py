@@ -12,13 +12,16 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from numpy.typing import ArrayLike
+from pydantic import ValidationError
 
 import amchi
-from amchi import Bond, Candidates, Connectivity
+from amchi import _amchi, _candidates, _connect
+from amchi._types import Bond, Candidates, Connectivity
 
 from .test__layers import _inchi_graph
 
@@ -31,6 +34,28 @@ class Geometry:
 
     symbols: list[str]
     coordinates: ArrayLike
+
+
+def _from_geometry(geometry: Geometry, *, stereo: bool = True) -> str:
+    """The string of a species through the public pipeline."""
+    graph = amchi.from_geometry(geometry)
+    if stereo:
+        graph = amchi.with_parities(amchi.low_t(graph), geometry)
+    return amchi.canonical_string(graph)[0]
+
+
+def _from_ts_geometries(
+    geometry: Geometry,
+    reactant_geometry: Geometry,
+    product_geometry: Geometry,
+    *,
+    stereo: bool = True,
+) -> str:
+    """The string of a TS through the public pipeline, its parities from the TS."""
+    graph = amchi.from_ts_geometries(geometry, reactant_geometry, product_geometry)
+    if stereo:
+        graph = amchi.with_parities(amchi.low_t(graph), geometry)
+    return amchi.canonical_string(graph)[0]
 
 
 def _c_graphs(layer: str) -> list[set[tuple[int, int]]]:
@@ -83,7 +108,7 @@ def species(records: list[dict]) -> list[dict]:
     for record in records:
         if record["kind"] != "ts":
             geometry = Geometry(record["symbols"], record["xyz"])
-            string = amchi.from_geometry(geometry)
+            string = _from_geometry(geometry)
             result.append(record | {"geometry": geometry, "amchi": string})
     assert len(result) == 600
     return result
@@ -91,7 +116,10 @@ def species(records: list[dict]) -> list[dict]:
 
 @pytest.fixture(scope="module")
 def transition_states(records: list[dict]) -> list[dict]:
-    """The 300 TSs as sampled, each with its connectivity and its string."""
+    """The 300 TSs as sampled, each with its connectivity and its string.
+
+    The string goes through the public pipeline, from a graph with the old bonds.
+    """
     result = []
     for record in records:
         if record["kind"] == "ts":
@@ -100,8 +128,14 @@ def transition_states(records: list[dict]) -> list[dict]:
             connectivity = Connectivity(
                 bonds=old["bonds"], breaking=old["breaking"], forming=old["forming"]
             )
-            candidates = amchi.candidates(record["symbols"], connectivity)
-            string = amchi.string(geometry, connectivity, candidates)
+            graph = amchi.Graph(
+                symbols=record["symbols"],
+                bonds=[*old["bonds"], *old["breaking"], *old["forming"]],
+                breaking=old["breaking"],
+                forming=old["forming"],
+            )
+            graph = amchi.with_parities(amchi.low_t(graph), geometry)
+            string, _ = amchi.canonical_string(graph)
             result.append(
                 record
                 | {"geometry": geometry, "connectivity": connectivity, "amchi": string}
@@ -174,8 +208,8 @@ def _variant(
 
 
 def _ts_string(geometry: Geometry, connectivity: Connectivity) -> str:
-    candidates = amchi.candidates(geometry.symbols, connectivity)
-    return amchi.string(geometry, connectivity, candidates)
+    candidates = _candidates.candidates(geometry.symbols, connectivity)
+    return _amchi.string(geometry, connectivity, candidates)
 
 
 @pytest.fixture(scope="module")
@@ -351,7 +385,7 @@ def test__string__ts__stereo_false(transition_states: list[dict]) -> None:
     """
     decided_by_stereo = []
     for record in transition_states:
-        string = amchi.string(
+        string = _amchi.string(
             record["geometry"], record["connectivity"], Candidates(), stereo=False
         )
         assert string == _without_stereo(string), record["id"]
@@ -367,10 +401,10 @@ def test__from_ts_geometries(transition_states: list[dict]) -> None:
             Geometry(record["symbols"], record[key])
             for key in ("xyz", "xyz_reactant", "xyz_product")
         )
-        string = amchi.from_ts_geometries(ts, reactant, product)
+        string = _from_ts_geometries(ts, reactant, product)
         assert string == record["amchi"], record["id"]
-        string = amchi.from_ts_geometries(ts, reactant, product, stereo=False)
-        expected = amchi.string(ts, record["connectivity"], Candidates(), stereo=False)
+        string = _from_ts_geometries(ts, reactant, product, stereo=False)
+        expected = _amchi.string(ts, record["connectivity"], Candidates(), stereo=False)
         assert string == expected, record["id"]
 
 
@@ -397,23 +431,25 @@ def test__string__ts__h_transfer(
     connectivity = Connectivity(
         bonds=H_TRANSFER_BONDS, breaking=[breaking], forming=[forming]
     )
-    candidates = amchi.candidates(H_TRANSFER.symbols, connectivity)
-    assert amchi.string(H_TRANSFER, connectivity, candidates) == expected
+    candidates = _candidates.candidates(H_TRANSFER.symbols, connectivity)
+    assert _amchi.string(H_TRANSFER, connectivity, candidates) == expected
 
 
 def test__string__ts__candidates() -> None:
     """A TS candidate may list some of its atom's neighbors, but no other atom."""
     connectivity = Connectivity(bonds=H_TRANSFER_BONDS, breaking=[(4, 5)])
     candidates = Candidates(atoms={0: (1, 2, 3)})
-    string = amchi.string(H_TRANSFER, connectivity, candidates)
-    assert string == amchi.string(H_TRANSFER, connectivity, Candidates())
+    string = _amchi.string(H_TRANSFER, connectivity, candidates)
+    assert string == _amchi.string(H_TRANSFER, connectivity, Candidates())
     with pytest.raises(ValueError, match="atom candidate"):
-        amchi.string(H_TRANSFER, connectivity, Candidates(atoms={0: (1, 2, 5)}))
+        _amchi.string(H_TRANSFER, connectivity, Candidates(atoms={0: (1, 2, 5)}))
     reverse = Candidates(atoms={0: (1, 2, 3)}, reverse_atoms={0: (1, 2, 6)})
     with pytest.raises(ValueError, match="atom candidate"):
-        amchi.string(H_TRANSFER, connectivity, reverse)
+        _amchi.string(H_TRANSFER, connectivity, reverse)
     with pytest.raises(ValueError, match="bond candidate"):
-        amchi.string(H_TRANSFER, connectivity, Candidates(bonds={(0, 5): ((1,), (6,))}))
+        _amchi.string(
+            H_TRANSFER, connectivity, Candidates(bonds={(0, 5): ((1,), (6,))})
+        )
 
 
 def test__from_geometry__components(components: list[dict]) -> None:
@@ -423,7 +459,7 @@ def test__from_geometry__components(components: list[dict]) -> None:
     and D42 change none of the four strings). A pair of enantiomers gives `m10`.
     """
     for case in components:
-        string = amchi.from_geometry(Geometry(case["symbols"], case["xyz"]))
+        string = _from_geometry(Geometry(case["symbols"], case["xyz"]))
         _assert_old(string, case["amchi"], case["id"])
     by_id = {case["id"]: case["amchi"] for case in components}
     assert "/m10/" in by_id["enantiomers"]
@@ -441,7 +477,7 @@ def test__from_geometry__stereo_false(
     differ from the stereo string's, since the stereo splits atoms before the numbering.
     """
     for record in species:
-        string = amchi.from_geometry(record["geometry"], stereo=False)
+        string = _from_geometry(record["geometry"], stereo=False)
         if record["id"] in ring_differences:
             assert string == ring_differences[record["id"]]["new_stereo_false"]
         else:
@@ -453,14 +489,14 @@ def test__from_geometry__shuffled(species: list[dict], components: list[dict]) -
     rng = np.random.default_rng(0)
     geometries = [(r["id"], r["geometry"], r["amchi"]) for r in species]
     geometries += [
-        (c["id"], geometry, amchi.from_geometry(geometry))
+        (c["id"], geometry, _from_geometry(geometry))
         for c in components
         for geometry in [Geometry(c["symbols"], c["xyz"])]
     ]
     for name, geometry, string in geometries:
         for _ in range(2):
             shuffled = _shuffled(geometry, rng)
-            assert amchi.from_geometry(shuffled) == string, name
+            assert _from_geometry(shuffled) == string, name
 
 
 def test__from_geometry__hand_cases(
@@ -476,15 +512,15 @@ def test__from_geometry__hand_cases(
         for case in hand_cases[group]:
             geometry = Geometry(case["symbols"], case["xyz"])
             changed = low_t.get(f"hand_cases:{group}", {})
-            string = amchi.from_geometry(geometry)
+            string = _from_geometry(geometry)
             _assert_old_or_new(string, case["amchi"], changed, case["id"])
     assert len({case["new"] for case in low_t["hand_cases:hnno"].values()}) == 1
     strings = {}
     for case in hand_cases["ring"]:
         geometry = Geometry(case["symbols"], case["xyz"])
-        string = amchi.from_geometry(geometry, stereo=False)
+        string = _from_geometry(geometry, stereo=False)
         _assert_old(string, case["amchi"], case["id"])
-        strings[case["id"]] = amchi.from_geometry(geometry)
+        strings[case["id"]] = _from_geometry(geometry)
     for name in ("1,3-dimethylcyclobutane", "1,4-dimethylcyclohexane"):
         assert strings[f"ring:{name}:a"] != strings[f"ring:{name}:b"], name
 
@@ -500,9 +536,9 @@ def test__from_geometry__achiral_bond_stereo() -> None:
         geometry = Geometry(case["symbols"], case["xyz"])
         mirror = Geometry(case["symbols"], np.asarray(case["xyz"]) * [-1, 1, 1])
         for variant in (geometry, mirror):
-            _assert_old(amchi.from_geometry(variant), case["amchi"], case["id"])
+            _assert_old(_from_geometry(variant), case["amchi"], case["id"])
             for _ in range(8):
-                string = amchi.from_geometry(_shuffled(variant, rng))
+                string = _from_geometry(_shuffled(variant, rng))
                 _assert_old(string, case["amchi"], case["id"])
 
 
@@ -523,10 +559,10 @@ def test__large_differences(low_t: dict[str, dict[str, dict]]) -> None:
             ts, reactant, product = (
                 Geometry(case["symbols"], case[k]) for k in ("xyz_ts", "xyz_r", "xyz_p")
             )
-            run = functools.partial(amchi.from_ts_geometries, ts, reactant, product)
+            run = functools.partial(_from_ts_geometries, ts, reactant, product)
         else:
             run = functools.partial(
-                amchi.from_geometry, Geometry(case["symbols"], case["xyz"])
+                _from_geometry, Geometry(case["symbols"], case["xyz"])
             )
         if case["id"] in low_t["large_differences"]:
             expected = low_t["large_differences"][case["id"]]["new"]
@@ -559,15 +595,14 @@ def test__string__override(hand_cases: dict[str, list[dict]]) -> None:
     plain = set()
     for case in cases:
         geometry = Geometry(case["symbols"], case["xyz"])
-        connectivity = amchi.connectivity(geometry)
-        candidates = amchi.candidates(case["symbols"], connectivity)
-        assert not set(case["override"]["remove_atoms"]) & set(candidates.atoms)
-        assert not candidates.atoms
-        assert not candidates.bonds
-        plain.add(amchi.from_geometry(geometry))
+        graph = amchi.low_t(amchi.from_geometry(geometry))
+        assert not set(case["override"]["remove_atoms"]) & set(graph.atom_stereo)
+        assert not graph.atom_stereo
+        assert not graph.bond_stereo
+        plain.add(_from_geometry(geometry))
         for bond in case["override"]["add_bonds"]:
-            candidates = amchi.add_bond_candidate(candidates, connectivity, bond)
-        string = amchi.string(geometry, connectivity, candidates)
+            graph = amchi.add_bond_candidate(graph, bond)
+        string, _ = amchi.canonical_string(amchi.with_parities(graph, geometry))
         assert string == HNNO_CORRECTED[case["id"]]
         _assert_old(string, case["amchi_overridden"], case["id"])
     assert plain == {"AMChI=2S/H2N2O2/c1-2(3)4/h1,4H"}
@@ -582,14 +617,14 @@ CENTER = Candidates(atoms={0: (1, 2, 3, 4)})
 
 def test__string__mirror_and_shuffle() -> None:
     """Reflecting flips m and nothing else; any neighbor order of a candidate works."""
-    string = amchi.string(Geometry(CHFCLBR, TETRAHEDRON), STAR, CENTER)
+    string = _amchi.string(Geometry(CHFCLBR, TETRAHEDRON), STAR, CENTER)
     mirror = (np.array(TETRAHEDRON) * [-1, 1, 1]).tolist()
-    mirror_string = amchi.string(Geometry(CHFCLBR, mirror), STAR, CENTER)
+    mirror_string = _amchi.string(Geometry(CHFCLBR, mirror), STAR, CENTER)
     assert re.findall("/m(.)/", string + mirror_string) in (["0", "1"], ["1", "0"])
     assert re.sub("/m./", "", string) == re.sub("/m./", "", mirror_string)
     reordered = Candidates(atoms={0: (2, 1, 3, 4)})
-    assert amchi.string(Geometry(CHFCLBR, mirror), STAR, reordered) == mirror_string
-    stereo_free = amchi.string(Geometry(CHFCLBR, mirror), STAR, CENTER, stereo=False)
+    assert _amchi.string(Geometry(CHFCLBR, mirror), STAR, reordered) == mirror_string
+    stereo_free = _amchi.string(Geometry(CHFCLBR, mirror), STAR, CENTER, stereo=False)
     assert stereo_free == _without_stereo(string)
 
 
@@ -628,7 +663,7 @@ def test__string__errors(
     """Inputs that don't fit each other, and the named errors."""
     error_type, match = error
     with pytest.raises(error_type, match=match):
-        amchi.string(geometry, connectivity, candidates)
+        _amchi.string(geometry, connectivity, candidates)
 
 
 # Para-stereocenters (W6) --------------------------------------------------------------
@@ -661,7 +696,7 @@ def ring_stereo() -> dict[str, dict]:
     records = json.loads((DATA / "ring_stereo.json").read_text())
     for record in records.values():
         record["geometry"] = Geometry(record["symbols"], record["coordinates"])
-        record["amchi"] = amchi.from_geometry(record["geometry"])
+        record["amchi"] = _from_geometry(record["geometry"])
     return records
 
 
@@ -679,7 +714,7 @@ def test__from_geometry__para(ring_stereo: dict[str, dict]) -> None:
         assert ring_stereo[name]["amchi"] == ring_stereo[name]["main"], name
     # Without stereo, every string is the one of `main` without stereo
     for name, record in ring_stereo.items():
-        string = amchi.from_geometry(record["geometry"], stereo=False)
+        string = _from_geometry(record["geometry"], stereo=False)
         assert string == _without_stereo(record["main"]), name
 
 
@@ -691,9 +726,9 @@ def test__from_geometry__para_shuffled_and_mirrored(
     for name, record in ring_stereo.items():
         for _ in range(4):
             shuffled = _shuffled(record["geometry"], rng)
-            assert amchi.from_geometry(shuffled) == record["amchi"], name
+            assert _from_geometry(shuffled) == record["amchi"], name
         xyz = np.asarray(record["coordinates"]) * [-1, 1, 1]
-        mirrored = amchi.from_geometry(Geometry(record["symbols"], xyz))
+        mirrored = _from_geometry(Geometry(record["symbols"], xyz))
         rest, m = _layer_digits(record["amchi"], "m")
         mirrored_rest, mirrored_m = _layer_digits(mirrored, "m")
         assert mirrored_rest == rest, name
@@ -725,18 +760,18 @@ def test__string__para_ill_defined() -> None:
     """
     geometry = Geometry(SQUARE_SYMBOLS, SQUARE_XYZ)
     connectivity = Connectivity(bonds=SQUARE_BONDS)
-    candidates = amchi.candidates(SQUARE_SYMBOLS, connectivity)
+    candidates = _candidates.candidates(SQUARE_SYMBOLS, connectivity)
     assert 0 in candidates.atoms
     with pytest.raises(amchi.IllDefinedParityError, match="atom 0"):
-        amchi.string(geometry, connectivity, candidates)
+        _amchi.string(geometry, connectivity, candidates)
 
     # Methylcyclobutane: the methyl on C2 becomes an H
     symbols = [*SQUARE_SYMBOLS[:5], "H", *SQUARE_SYMBOLS[6:15]]
     bonds = SQUARE_BONDS[:-3]
     geometry = Geometry(symbols, SQUARE_XYZ[:15])
     connectivity = Connectivity(bonds=bonds)
-    candidates = amchi.candidates(symbols, connectivity)
-    assert amchi.string(geometry, connectivity, candidates) == (
+    candidates = _candidates.candidates(symbols, connectivity)
+    assert _amchi.string(geometry, connectivity, candidates) == (
         "AMChI=2S/C5H10/c1-5-3-2-4-5/h5H,2-4H2,1H3"
     )
 
@@ -745,7 +780,7 @@ def _abstraction(record: dict) -> tuple[Geometry, Connectivity]:
     """An H atom 1.2 Å beyond a methyl H, which it abstracts."""
     geometry = record["geometry"]
     xyz = np.asarray(geometry.coordinates)
-    bonds = amchi.connectivity(geometry).bonds
+    bonds = _connect.connectivity(geometry).bonds
     symbols = geometry.symbols
     hydrogens = {
         k: sorted(n for b in bonds if k in b for n in b if symbols[n] == "H")
@@ -814,11 +849,11 @@ def test__from_geometry__cage(metamorphic: dict[str, dict]) -> None:
     """
     record = metamorphic["stjohn:138545_0"]
     geometry = Geometry(record["symbols"], record["xyz"])
-    string = amchi.from_geometry(geometry)
+    string = _from_geometry(geometry)
     assert string == record["amchi"]
     rng = np.random.default_rng(0)
     for _ in range(20):
-        assert amchi.from_geometry(_shuffled(geometry, rng)) == string
+        assert _from_geometry(_shuffled(geometry, rng)) == string
 
 
 def test__from_ts_geometries__equal_components(
@@ -835,7 +870,7 @@ def test__from_ts_geometries__equal_components(
 
     def string(ts: ArrayLike, reactant: ArrayLike, product: ArrayLike) -> str:
         geometries = (Geometry(symbols, xyz) for xyz in (ts, reactant, product))
-        return amchi.from_ts_geometries(*geometries)
+        return _from_ts_geometries(*geometries)
 
     ts, reactant, product = xyzs
     given = string(ts, reactant, product)
@@ -851,7 +886,7 @@ def test__from_ts_geometries__equal_components(
     for _ in range(4):
         order = rng.permutation(len(symbols))
         shuffled = [Geometry([symbols[k] for k in order], xyz[order]) for xyz in xyzs]
-        assert amchi.from_ts_geometries(*shuffled) == given
+        assert _from_ts_geometries(*shuffled) == given
 
 
 def test__from_ts_geometries__four_neighbors(
@@ -870,7 +905,7 @@ def test__from_ts_geometries__four_neighbors(
         geometries = [
             Geometry(symbols, record[k]) for k in ("xyz_ts", "xyz_r", "xyz_p")
         ]
-        string = amchi.from_ts_geometries(*geometries)
+        string = _from_ts_geometries(*geometries)
         _assert_old_or_new(string, record["old"], low_t["metamorphic"], record["id"])
         if record["id"] == "rgd1:MR_447071_2":
             assert "/b6-1-" in string
@@ -883,3 +918,205 @@ def test__from_geometry__ring_radical(species: list[dict]) -> None:
     assert (
         record["amchi"] == "AMChI=2S/C5H9O/c1-4-3-5(4)6-2/h3-5H,1-2H3/t3-,4+,5-/m1/s1"
     )
+
+
+# The protomol-shaped API (D43) and the direction-free string (D44) -------------------
+def _undirected(directed: str) -> str:
+    """The directed string with its r layer, if any, replaced by `r2`."""
+    return re.sub(r"/r[^/]*$", "", directed) + "/r2"
+
+
+def test__canonical_string__undirected(transition_states: list[dict]) -> None:
+    """A TS and its reverse get one direction-free string: the directed one, `r2`."""
+    for record in transition_states:
+        ts, reactant, product = (
+            Geometry(record["symbols"], record[key])
+            for key in ("xyz", "xyz_reactant", "xyz_product")
+        )
+        values = set()
+        for sides in ((reactant, product), (product, reactant)):
+            graph = amchi.from_ts_geometries(ts, *sides)
+            graph = amchi.with_parities(amchi.low_t(graph), ts)
+            directed, _ = amchi.canonical_string(graph)
+            undirected, _ = amchi.canonical_string(graph, directed=False)
+            assert undirected == _undirected(directed), record["id"]
+            values.add(undirected)
+        assert len(values) == 1, record["id"]
+
+
+def test__canonical_string__undirected_symmetric() -> None:
+    """A TS whose two directions are equal has no r layer, and `r2` undirected."""
+    reactant = Geometry(["H", "H", "H"], [[0, 0, 0], [0.74, 0, 0], [3, 0, 0]])
+    product = Geometry(["H", "H", "H"], [[0, 0, 0], [2.26, 0, 0], [3, 0, 0]])
+    ts = Geometry(["H", "H", "H"], [[0, 0, 0], [0.93, 0, 0], [1.86, 0, 0]])
+    graph = amchi.low_t(amchi.from_ts_geometries(ts, reactant, product))
+    graph = amchi.with_parities(graph, ts)
+    directed, _ = amchi.canonical_string(graph)
+    assert "/r" not in directed
+    assert amchi.canonical_string(graph, directed=False)[0] == directed + "/r2"
+
+
+def test__canonical_string__species_undirected(species: list[dict]) -> None:
+    """A species' string doesn't depend on `directed`."""
+    for record in species[:50]:
+        geometry = record["geometry"]
+        graph = amchi.with_parities(
+            amchi.low_t(amchi.from_geometry(geometry)), geometry
+        )
+        assert amchi.canonical_string(graph, directed=False)[0] == record["amchi"]
+
+
+def _relabeled(
+    symbols: Sequence[str], graph: amchi.Graph, atom_map: Sequence[int]
+) -> tuple[list[str], set[tuple[int, ...]], list[set[tuple[int, ...]]]]:
+    """The symbols and bonds of a graph in the numbering of an atom map."""
+    position = {atom: k for k, atom in enumerate(atom_map)}
+    bonds = {tuple(sorted((position[i], position[j]))) for i, j in graph.bonds}
+    changes = [
+        {tuple(sorted((position[i], position[j]))) for i, j in pairs}
+        for pairs in (graph.breaking, graph.forming)
+    ]
+    return [symbols[k] for k in atom_map], bonds, changes
+
+
+def _ts_graph(symbols: Sequence[str], connectivity: Connectivity) -> amchi.Graph:
+    """The graph of a TS from its internal connectivity."""
+    changes = (*connectivity.breaking, *connectivity.forming)
+    return amchi.Graph(
+        symbols=tuple(symbols),
+        bonds=(*connectivity.bonds, *changes),
+        breaking=connectivity.breaking,
+        forming=connectivity.forming,
+    )
+
+
+def test__canonical_string__atom_map(
+    species: list[dict], transition_states: list[dict]
+) -> None:
+    """The atom map is a permutation, and a shuffle of the atoms keeps its graph."""
+    rng = np.random.default_rng(0)
+    for record in [*species[::6], *transition_states[::6]]:
+        geometry = record["geometry"]
+        symbols = geometry.symbols
+        if record["kind"] == "ts":
+            order = rng.permutation(len(symbols))
+            position = {int(old): new for new, old in enumerate(order)}
+            shuffled = Geometry(
+                [symbols[k] for k in order], np.asarray(geometry.coordinates)[order]
+            )
+            connectivity = record["connectivity"]
+            moved = Connectivity(
+                **{
+                    key: [(position[i], position[j]) for i, j in pairs]
+                    for key, pairs in dict(connectivity).items()
+                }
+            )
+            geometries = [geometry, shuffled]
+            graphs = [
+                _ts_graph(geometry.symbols, connectivity),
+                _ts_graph(shuffled.symbols, moved),
+            ]
+        else:
+            geometries = [geometry, _shuffled(geometry, rng)]
+            graphs = [amchi.from_geometry(g) for g in geometries]
+        results = []
+        for graph, g in zip(graphs, geometries, strict=True):
+            stereo = amchi.with_parities(amchi.low_t(graph), g)
+            value, atom_map = amchi.canonical_string(stereo)
+            assert sorted(atom_map) == list(range(len(g.symbols))), record["id"]
+            results.append((value, _relabeled(list(g.symbols), graph, atom_map)))
+        assert results[0] == results[1], record["id"]
+
+
+def test__low_t__graph_like() -> None:
+    """Any object with protomol's fields goes in; nothing else of it is read."""
+    graph = SimpleNamespace(
+        symbols=("C", "F", "Cl", "Br", "H"),
+        bonds=((0, 1), (0, 2), (0, 3), (0, 4)),
+        breaking=(),
+        forming=(),
+        charge=0,
+        atom_stereo=("ignored",),
+    )
+    stereo = amchi.low_t(graph)
+    assert stereo == amchi.low_t(amchi.Graph(symbols=graph.symbols, bonds=graph.bonds))
+    assert amchi.low_t(stereo) is stereo
+    minimal = SimpleNamespace(symbols=graph.symbols, bonds=graph.bonds)
+    assert amchi.low_t(minimal) == stereo
+    value, _ = amchi.canonical_string(minimal)
+    assert value == "AMChI=2S/CHBrClF/c2-1(3)4/h1H"
+    plain = SimpleNamespace(symbols=CHFCLBR, bonds=STAR.bonds)
+    assert amchi.with_parities(plain, CHFCLBR_GEOMETRY_BONDED).atom_stereo == {}
+
+
+# CHFClBr at bond lengths, so that from_geometry perceives its bonds
+CHFCLBR_GEOMETRY_BONDED = Geometry(
+    CHFCLBR,
+    [[0, 0, 0], [0, 0, 1.09], [1.31, 0, -0.46], [-0.83, 1.44, -0.59],
+     [-0.91, -1.58, -0.65]],
+)  # fmt: skip
+
+
+def test__low_t__charged() -> None:
+    """A charged graph raises UnsupportedChargeError, an AmchiError."""
+    graph = amchi.Graph(symbols=["O", "H"], bonds=[(0, 1)], charge=-1)
+    with pytest.raises(amchi.UnsupportedChargeError, match="charge -1"):
+        amchi.low_t(graph)
+    geometry = SimpleNamespace(
+        symbols=["O", "H"], coordinates=[[0, 0, 0], [0.97, 0, 0]], charge=-1
+    )
+    assert amchi.from_geometry(geometry).charge == -1
+    assert issubclass(amchi.UnsupportedChargeError, amchi.AmchiError)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"bonds": [(0, 1), (1, 0)]},  # a repeated pair
+        {"bonds": [(0, 0)]},  # a self-bond
+        {"bonds": [(0, 3)]},  # a missing atom
+        {"bonds": [(0, 1)], "breaking": [(1, 2)]},  # a change that isn't a bond
+        {"bonds": [(0, 1)], "breaking": [(0, 1)], "forming": [(0, 1)]},  # both
+    ],
+)
+def test__graph__invalid(fields: dict) -> None:
+    """Invalid graphs are rejected."""
+    with pytest.raises(ValidationError):
+        amchi.Graph(symbols=["H", "H", "H"], **fields)
+
+
+def test__graph_edits() -> None:
+    """Corrections are graph edits, and the parities are read afterwards."""
+    geometry = CHFCLBR_GEOMETRY_BONDED
+    graph = amchi.low_t(amchi.from_geometry(geometry))
+    assert list(graph.atom_stereo) == [0]
+    removed = amchi.remove_candidate(graph, 0)
+    assert removed.atom_stereo == {}
+    value, _ = amchi.canonical_string(amchi.with_parities(removed, geometry))
+    assert value == "AMChI=2S/CHBrClF/c2-1(3)4/h1H"
+    with pytest.raises(KeyError):
+        amchi.remove_candidate(removed, 0)
+
+    # FN=NF, with the bond's sides given in another order
+    fnnf = amchi.Graph(symbols=["F", "N", "N", "F"], bonds=[(0, 1), (1, 2), (2, 3)])
+    graph = amchi.remove_candidate(amchi.low_t(fnnf), (1, 2))
+    assert graph.bond_stereo == {}
+    added = amchi.add_bond_candidate(graph, (2, 1), ([3], [0]))
+    assert added.bond_stereo[1, 2].neighbors == ((0,), (3,))
+    assert amchi.remove_candidate(added, (2, 1)).bond_stereo == {}
+    with pytest.raises(ValueError, match="bond candidate"):
+        amchi.add_bond_candidate(graph, (1, 2), ([0], [1]))
+    with pytest.raises(ValueError, match="Not a bond"):
+        amchi.add_bond_candidate(graph, (0, 3))
+
+
+def test__with_parities__errors() -> None:
+    """The geometry must have the graph's atoms, and TS geometries one atom order."""
+    graph = amchi.low_t(amchi.from_geometry(CHFCLBR_GEOMETRY_BONDED))
+    other = Geometry(["C", "H", "F", "Cl", "I"], CHFCLBR_GEOMETRY_BONDED.coordinates)
+    with pytest.raises(ValueError, match="atoms"):
+        amchi.with_parities(graph, other)
+    with pytest.raises(ValueError, match="different atoms"):
+        amchi.from_ts_geometries(
+            other, CHFCLBR_GEOMETRY_BONDED, CHFCLBR_GEOMETRY_BONDED
+        )

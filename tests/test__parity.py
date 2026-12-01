@@ -6,10 +6,10 @@ import numpy as np
 import pytest
 from numpy.typing import ArrayLike
 
-import amchi
-from amchi import Candidates, Connectivity, parity_margins
+from amchi import _candidates
 from amchi._graph import MolGraph, explicit_graph, implicit_graph
-from amchi._parity import stereo_graph
+from amchi._parity import parity_margins, stereo_graph
+from amchi._types import Candidates, Connectivity
 
 
 @dataclass
@@ -91,7 +91,7 @@ def test__stereo_graph__ts(records: list[dict]) -> None:
         connectivity = Connectivity(
             bonds=old["bonds"], breaking=old["breaking"], forming=old["forming"]
         )
-        candidates = amchi.candidates(symbols, connectivity)
+        candidates = _candidates.candidates(symbols, connectivity)
         geometry = Geometry(symbols, record["xyz"])
         graph = stereo_graph(
             explicit_graph(symbols, connectivity), geometry, candidates

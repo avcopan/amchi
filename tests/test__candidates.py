@@ -7,8 +7,8 @@ import networkx as nx
 import pytest
 from numpy.typing import ArrayLike
 
-import amchi
-from amchi import Candidates, Connectivity
+from amchi import _candidates, _connect
+from amchi._types import Candidates, Connectivity
 
 
 @dataclass
@@ -73,7 +73,7 @@ def test__candidates(records: list[dict]) -> None:
         if record["kind"] == "ts":
             continue
         symbols, old = record["symbols"], record["old"]
-        result = amchi.candidates(symbols, Connectivity(bonds=old["bonds"]))
+        result = _candidates.candidates(symbols, Connectivity(bonds=old["bonds"]))
         graph = _graph(symbols, old["bonds"])
         old_atoms = {
             atom: _split(symbols, neighbors)
@@ -110,7 +110,7 @@ def test__candidates__stjohn_279708(records: list[dict]) -> None:
     neighbor. The triple bond (0, 1) isn't rigid and planar.
     """
     (record,) = [r for r in records if r["id"] == "stjohn:279708_c2065f"]
-    result = amchi.candidates(
+    result = _candidates.candidates(
         record["symbols"], Connectivity(bonds=record["old"]["bonds"])
     )
     assert result.bonds == {(6, 7): ((5, 8), (16, 17))}
@@ -123,14 +123,14 @@ def test__candidates__hnno(hand_cases: dict[str, list[dict]]) -> None:
     is still missed.
     """
     for case in hand_cases["hnno"]:
-        connectivity = amchi.connectivity(Geometry(case["symbols"], case["xyz"]))
-        result = amchi.candidates(case["symbols"], connectivity)
+        connectivity = _connect.connectivity(Geometry(case["symbols"], case["xyz"]))
+        result = _candidates.candidates(case["symbols"], connectivity)
         assert result.atoms == {}
         assert result.bonds == {}
         override = case["override"]
         assert override["remove_atoms"] == [1]
         for bond in override["add_bonds"]:
-            result = amchi.add_bond_candidate(result, connectivity, bond)
+            result = _candidates.add_bond_candidate(result, connectivity, bond)
         assert result.atoms == {}
         assert list(result.bonds) == [(0, 1)]
 
@@ -179,7 +179,7 @@ def test__candidates__ts(records: list[dict]) -> None:
             connectivity = Connectivity(
                 bonds=old["bonds"], breaking=breaking, forming=forming
             )
-            result = amchi.candidates(record["symbols"], connectivity)
+            result = _candidates.candidates(record["symbols"], connectivity)
             first_atoms = {a: n for a, n in first["atoms"] if a not in planar}
             second_atoms = {a: n for a, n in second["atoms"] if a not in planar}
             dropped |= {(record["id"], a) for a, _ in first["atoms"] if a in planar}
@@ -210,12 +210,12 @@ def test__candidates__substitution() -> None:
     connectivity = Connectivity(
         bonds=[(0, 1), (0, 2), (0, 3)], breaking=[(0, 4)], forming=[(0, 5)]
     )
-    result = amchi.candidates(["C", "H", "H", "H", "F", "F"], connectivity)
+    result = _candidates.candidates(["C", "H", "H", "H", "F", "F"], connectivity)
     assert result.atoms == {0: (1, 2, 3, 4)}
     assert result.reverse_atoms == {0: (1, 2, 3, 5)}
     # Tetrahedral on the product side only: the product-side neighbors, no reverse
     connectivity = Connectivity(bonds=[(0, 1), (0, 2), (0, 3)], forming=[(0, 4)])
-    result = amchi.candidates(["C", "H", "H", "H", "F"], connectivity)
+    result = _candidates.candidates(["C", "H", "H", "H", "F"], connectivity)
     assert result.atoms == {0: (1, 2, 3, 4)}
     assert result.reverse_atoms == {}
 
@@ -231,7 +231,7 @@ def test__candidates__ts_ring() -> None:
     bonds = [(0, 1), (1, 2), (2, 3), (0, 4), (0, 5), (1, 6)]
     bonds += [(2, 7), (2, 8), (3, 9), (3, 10)]
     connectivity = Connectivity(bonds=bonds, forming=[(0, 3)])
-    result = amchi.candidates(symbols, connectivity)
+    result = _candidates.candidates(symbols, connectivity)
     assert result.bonds == {(0, 1): ((4, 5), (6, 2))}
     # C0 and C3 are tetrahedral on the product side only
     assert result.atoms == {0: (4, 5, 1, 3), 2: (7, 8, 1, 3), 3: (9, 10, 0, 2)}
@@ -243,13 +243,13 @@ def test__add_bond_candidate__ts() -> None:
     connectivity = Connectivity(
         bonds=[(0, 1), (0, 2), (1, 3), (5, 6)], breaking=[(1, 4)], forming=[(0, 5)]
     )
-    result = amchi.add_bond_candidate(Candidates(), connectivity, (0, 1))
+    result = _candidates.add_bond_candidate(Candidates(), connectivity, (0, 1))
     assert result.bonds == {(0, 1): ((2, 5), (3, 4))}
     # The bond itself may be a reacting one
-    result = amchi.add_bond_candidate(Candidates(), connectivity, (5, 0))
+    result = _candidates.add_bond_candidate(Candidates(), connectivity, (5, 0))
     assert result.bonds == {(0, 5): ((1, 2), (6,))}
     with pytest.raises(ValueError, match="Not a bond"):
-        amchi.add_bond_candidate(Candidates(), connectivity, (2, 3))
+        _candidates.add_bond_candidate(Candidates(), connectivity, (2, 3))
 
 
 def test__candidates__small_rings() -> None:
@@ -260,7 +260,7 @@ def test__candidates__small_rings() -> None:
         carbons = [0, 1] + [k for k in range(2, size) for _ in range(2)]
         hydrogens = [(k, size + n) for n, k in enumerate(carbons)]
         symbols = ["C"] * size + ["H"] * len(carbons)
-        result = amchi.candidates(symbols, Connectivity(bonds=ring + hydrogens))
+        result = _candidates.candidates(symbols, Connectivity(bonds=ring + hydrogens))
         assert ((0, 1) in result.bonds) is expected
 
 
@@ -268,20 +268,20 @@ def test__add_bond_candidate__errors() -> None:
     """Not a bond, or a side without neighbors."""
     connectivity = Connectivity(bonds=[(0, 1), (1, 2)])
     with pytest.raises(ValueError, match="Not a bond"):
-        amchi.add_bond_candidate(Candidates(), connectivity, (0, 2))
+        _candidates.add_bond_candidate(Candidates(), connectivity, (0, 2))
     with pytest.raises(ValueError, match="neighbor on each side"):
-        amchi.add_bond_candidate(Candidates(), connectivity, (0, 1))
+        _candidates.add_bond_candidate(Candidates(), connectivity, (0, 1))
 
 
 def test__remove_candidate__errors() -> None:
     """Not a candidate; the input is left unchanged."""
     candidates = Candidates(atoms={0: (1, 2, 3)}, bonds={(4, 5): ((6,), (7,))})
     with pytest.raises(KeyError):
-        amchi.remove_candidate(candidates, 1)
+        _candidates.remove_candidate(candidates, 1)
     with pytest.raises(KeyError):
-        amchi.remove_candidate(candidates, (0, 1))
+        _candidates.remove_candidate(candidates, (0, 1))
     # The input is unchanged
-    amchi.remove_candidate(candidates, 0)
+    _candidates.remove_candidate(candidates, 0)
     assert candidates.atoms == {0: (1, 2, 3)}
 
 
@@ -292,9 +292,9 @@ def test__remove_candidate__reverse_atoms() -> None:
         reverse_atoms={0: (1, 2, 8), 4: (5, 6, 9)},
         bonds={(10, 11): ((12,), (13,))},
     )
-    result = amchi.remove_candidate(candidates, 0)
+    result = _candidates.remove_candidate(candidates, 0)
     assert result.reverse_atoms == {4: (5, 6, 9)}
-    result = amchi.remove_candidate(candidates, (10, 11))
+    result = _candidates.remove_candidate(candidates, (10, 11))
     assert result.reverse_atoms == candidates.reverse_atoms
 
 
@@ -385,7 +385,7 @@ def test__candidates__low_temperature(
 ) -> None:
     """Conjugated nitrogens are planar (D41), atoms in 3-membered rings not (D42)."""
     symbols, connectivity = _molecule(heavy, hydrogens, bonds)
-    assert (atom in amchi.candidates(symbols, connectivity).atoms) == is_candidate
+    assert (atom in _candidates.candidates(symbols, connectivity).atoms) == is_candidate
 
 
 def test__candidates__low_temperature_ts() -> None:
@@ -404,7 +404,7 @@ def test__candidates__low_temperature_ts() -> None:
             breaking=[(carbon, hydrogen)],
             forming=[(4, hydrogen)],
         )
-        result = amchi.candidates(symbols, ts)
+        result = _candidates.candidates(symbols, ts)
         assert (1 in result.atoms) == expected, carbon
         assert 1 not in result.reverse_atoms
 
@@ -419,7 +419,7 @@ def test__candidates__ts_forming_3_ring() -> None:
     heavy, hydrogens = ["N", "C", "C", "C", "O"], [0, 2, 2, 1, 0]
     bonds = [(0, 1), (1, 2), (0, 3), (3, 4)]
     symbols, product = _molecule(heavy, hydrogens, [*bonds, (0, 2)])
-    assert 0 in amchi.candidates(symbols, product).atoms
+    assert 0 in _candidates.candidates(symbols, product).atoms
     _, reactant = _molecule(heavy, hydrogens, bonds)
     ts = Connectivity(bonds=reactant.bonds, forming=[(0, 2)])
-    assert 0 not in amchi.candidates(symbols, ts).atoms
+    assert 0 not in _candidates.candidates(symbols, ts).atoms

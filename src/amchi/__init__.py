@@ -2,29 +2,41 @@
 
 __version__ = "0.0.1"
 
-from ._amchi import from_geometry, from_ts_geometries, string
-from ._candidates import add_bond_candidate, candidates, remove_candidate
-from ._connect import connectivity, ts_connectivity
+from ._amchi import (
+    add_bond_candidate,
+    canonical_string,
+    from_geometry,
+    from_ts_geometries,
+    low_t,
+    remove_candidate,
+    with_parities,
+)
 from ._element import AmchiError, UnsupportedElementError
-from ._parity import ParityMargins, parity_margins
-from ._types import Bond, Candidates, Connectivity, GeometryLike, IllDefinedParityError
+from ._types import (
+    AtomStereo,
+    BondStereo,
+    GeometryLike,
+    Graph,
+    IllDefinedParityError,
+    StereoGraph,
+    UnsupportedChargeError,
+)
 
 __all__ = [
     "AmchiError",
-    "Bond",
-    "Candidates",
-    "Connectivity",
+    "AtomStereo",
+    "BondStereo",
     "GeometryLike",
+    "Graph",
     "IllDefinedParityError",
-    "ParityMargins",
+    "StereoGraph",
+    "UnsupportedChargeError",
     "UnsupportedElementError",
     "add_bond_candidate",
-    "candidates",
-    "connectivity",
+    "canonical_string",
     "from_geometry",
     "from_ts_geometries",
-    "parity_margins",
+    "low_t",
     "remove_candidate",
-    "string",
-    "ts_connectivity",
+    "with_parities",
 ]

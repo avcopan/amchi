@@ -15,9 +15,11 @@ Read `CONTRIBUTING.md` for the workflow and the design rules (the flat API, the 
 
 - **The strings must equal the old `AMChI=1` strings.** A difference is a bug unless it is listed as intended in the changelog.
   The tests read strings that the old AutoMol wrote to files in `tests/data/`. Never import `automol` or `autochem`, here or in the tests.
-- **The core takes three explicit inputs:** `string(geometry, connectivity, candidates)`.
-  `connectivity()`, `ts_connectivity()` and `candidates()` are helpers that derive the second and third, so a caller can correct them (`add_bond_candidate`, `remove_candidate`) before calling the core.
-- **Only `_connect` and `_parity` read coordinates.** The candidates depend on the graph alone.
+- **The public API mirrors protomol's pipeline and names, without depending on protomol:** `from_geometry` → `Graph`, `low_t` → `StereoGraph`, `with_parities(graph, geometry)`, `canonical_string(graph) -> (value, atom_map)`.
+  `Graph.bonds` is every bond (protomol's convention); the internal `Connectivity.bonds` holds only those present throughout, converted in one place (`_connectivity_of`).
+  Inside, the private core `string(geometry, connectivity, candidates)` stays, and the public functions are thin wrappers around it.
+  Corrections (`add_bond_candidate`, `remove_candidate`) are edits of a `StereoGraph`, before `with_parities`.
+- **Only `_connect` and `_parity` read coordinates.** The candidates depend on the graph alone, and nothing after `with_parities` reads coordinates.
 - **Parities are stored local**, against the neighbor order stored with them. Canonical parities exist only inside `_canon`, derived from the local ones and the current priorities.
 - **Hydrogens are explicit in the inputs and implicit in the canonicalized graph**, except backbone hydrogens such as a transferring H in a TS.
 - **A bond's local stereo is a table:** one parity for each pair of neighbors across the bond (`BondStereo.parities`), and `_canon` looks up the entry of the highest-priority neighbor at each end.
@@ -32,7 +34,7 @@ Read `CONTRIBUTING.md` for the workflow and the design rules (the flat API, the 
 - **A local parity is ill-defined (`None`) only when its determinant or dot product is exactly zero**, as in the old code, so a nearly planar nitrogen still gets a parity.
   `_canon` raises `IllDefinedParityError` only when a candidate with parity `None` turns out to be a stereocenter. How nearly planar a candidate is, is a diagnostic: `parity_margins`.
 - Atoms are indices into the geometry, and a bond is an ordered pair `(i, j)` with `i < j`.
-- The public API is flat: users write `amchi.string(...)`. A new function goes in a private module and must be added to `amchi/__init__.py`.
+- The public API is flat: users write `amchi.low_t(...)`. A new function goes in a private module and must be added to `amchi/__init__.py`.
 - Docstring examples run as doctests and start with `import amchi`, so they read as user code.
 
 ## Style

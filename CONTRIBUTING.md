@@ -47,28 +47,27 @@ amchi turns a 3D structure into an AMChI string: the formula, the `c`, `h`, `b`,
 It reproduces the strings of the AMChI in the old AutoMol (Copan et al., *J. Phys. Chem. A* 2024), written fresh for a smaller scope.
 Not in scope: formal charges, stereoisomer enumeration, SMILES, parsing AMChI strings, and the reactant and product stereo of a TS.
 
-### Explicit inputs, separate helpers
+### A protomol-shaped pipeline
 
-The core takes three inputs, and separate helpers derive two of them, so that a caller can correct a perception step instead of working around it:
+The public API mirrors protomol's pipeline and names, without depending on protomol, so that a caller can correct a perception step instead of working around it:
 
 ```python
 import amchi
 
-conn = amchi.connectivity(geo)
-cands = amchi.candidates(geo.symbols, conn)
+graph = amchi.low_t(amchi.from_geometry(geo))
 # Correct the result by hand: here atom 1 is a planar N=N, not a stereocenter
-cands = amchi.remove_candidate(cands, 1)
-cands = amchi.add_bond_candidate(cands, conn, (0, 1))
-amchi.string(geo, conn, cands)
+graph = amchi.remove_candidate(graph, 1)
+graph = amchi.add_bond_candidate(graph, (0, 1))
+value, atom_map = amchi.canonical_string(amchi.with_parities(graph, geo))
 ```
 
-- **Core:** `string(geometry, connectivity, candidates)`.
-- **Helpers:** `connectivity(geometry)`, `ts_connectivity(reactant_geometry, product_geometry)` (the breaking and forming bonds, from geometries in the TS atom order), and `candidates(symbols, connectivity)`.
-- **Corrections:** `add_bond_candidate` and `remove_candidate`, or a changed bond list.
-- **Convenience:** `from_geometry(geometry)` and `from_ts_geometries(ts, reactant, product)` chain the helpers and the core.
-- **Inputs** are frozen Pydantic models over plain atom indices, so no graph library is needed to build them:
-  `Connectivity` (`bonds`, `breaking`, `forming`), `Candidates` (the stereo-determining neighbors of each atom and bond candidate), and the `GeometryLike` protocol (anything with `symbols` and `coordinates`, N×3 in Å).
-  amchi doesn't depend on autogeom.
+- **Graphs:** `from_geometry(geometry)` and `from_ts_geometries(ts, reactant, product)` give a `Graph`, or any object with protomol's fields (`symbols`, `bonds`, and `breaking`, `forming`, `charge` if present) is used as one.
+- **Candidates:** `low_t(graph)` gives a `StereoGraph`, the graph with its candidates (`atom_stereo`, `bond_stereo`), parities not yet read.
+- **Corrections:** `add_bond_candidate` and `remove_candidate` on a `StereoGraph`, or a changed bond list.
+- **Parities:** `with_parities(graph, geometry)`, the only step after the bonds that reads coordinates.
+- **String:** `canonical_string(graph, directed=True)`, the string and the atom map; `directed=False` writes `r2` for a TS.
+- **Inside**, the core `string(geometry, connectivity, candidates)` stays private, with the internal models `Connectivity` (`bonds` present throughout, `breaking`, `forming`) and `Candidates`.
+  The models are frozen Pydantic models over plain atom indices, and `GeometryLike` is a protocol (anything with `symbols` and `coordinates`, N×3 in Å), so amchi doesn't depend on autogeom.
 
 The candidates depend on the graph alone, so an identity never changes with the conformer, apart from the parities.
 
@@ -78,7 +77,7 @@ Every public name is exported from the package root, and the modules are private
 Add a new function to a private module and export it in `amchi/__init__.py`.
 
 Naming rules:
-- **Functions are named for what they return** (`connectivity`, `candidates`, `string`). A conversion names its source (`from_geometry`, `from_ts_geometries`).
+- **Functions are named for what they return** (`canonical_string`, `low_t`, and inside `connectivity`, `candidates`, `string`), or as protomol names them. A conversion names its source (`from_geometry`, `from_ts_geometries`).
 - **Use the paper's vocabulary:** *candidate*, *stereo-determining neighbors*, *priority* (a class number), *canonical number* (after tie-breaking), *local* and *canonical parity*, *canonical direction*, *canonical enantiomer*.
 - **Use full words:** `graph`, `priorities`, `candidates`, `atom`, `bond`. The old abbreviations (`gra`, `pri_dct`, `cand_dct`, `bnd_key`, `tsg`) and closures with a trailing underscore (`par_eval_`) are not used.
 - **Atoms are indices into the geometry.** A bond is an ordered pair `(i, j)` with `i < j`.

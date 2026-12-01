@@ -6,6 +6,7 @@ import pytest
 from numpy.typing import ArrayLike
 
 import amchi
+from amchi import _connect
 
 
 @dataclass
@@ -33,7 +34,7 @@ def test__connectivity(records: list[dict]) -> None:
             sides = [("xyz", old["bonds"])]
         for key, old_bonds in sides:
             geometry = Geometry(record["symbols"], record[key])
-            connectivity = amchi.connectivity(geometry)
+            connectivity = _connect.connectivity(geometry)
             assert set(connectivity.bonds) == _bonds(old_bonds), (record["id"], key)
             assert connectivity.breaking == connectivity.forming == ()
 
@@ -49,15 +50,15 @@ def test__connectivity__hypervalent() -> None:
         [0, 0, 1.2],
     ]
     geometry = Geometry(["C", *"HHHHH"], coordinates)
-    assert amchi.connectivity(geometry).bonds == ((0, 1), (0, 2), (0, 3), (0, 4))
+    assert _connect.connectivity(geometry).bonds == ((0, 1), (0, 2), (0, 3), (0, 4))
 
 
 def test__connectivity__errors() -> None:
     """Coordinates of the wrong shape, and an unsupported element."""
     with pytest.raises(ValueError, match="coordinates"):
-        amchi.connectivity(Geometry(["H", "H"], [[0, 0, 0]]))
+        _connect.connectivity(Geometry(["H", "H"], [[0, 0, 0]]))
     with pytest.raises(amchi.UnsupportedElementError):
-        amchi.connectivity(Geometry(["Fe", "H"], [[0, 0, 0], [1.6, 0, 0]]))
+        _connect.connectivity(Geometry(["Fe", "H"], [[0, 0, 0], [1.6, 0, 0]]))
 
 
 def test__ts_connectivity(records: list[dict]) -> None:
@@ -68,13 +69,13 @@ def test__ts_connectivity(records: list[dict]) -> None:
         old = record["old"]
         reactant = Geometry(record["symbols"], record["xyz_reactant"])
         product = Geometry(record["symbols"], record["xyz_product"])
-        connectivity = amchi.ts_connectivity(reactant, product)
+        connectivity = _connect.ts_connectivity(reactant, product)
         for key in ("bonds", "breaking", "forming"):
             assert set(getattr(connectivity, key)) == _bonds(old[key]), (
                 record["id"],
                 key,
             )
-        swapped = amchi.ts_connectivity(product, reactant)
+        swapped = _connect.ts_connectivity(product, reactant)
         assert swapped.bonds == connectivity.bonds
         assert swapped.breaking == connectivity.forming
         assert swapped.forming == connectivity.breaking
@@ -83,7 +84,7 @@ def test__ts_connectivity(records: list[dict]) -> None:
 def test__ts_connectivity__errors() -> None:
     """The two geometries must have the same atoms."""
     with pytest.raises(ValueError, match="different atoms"):
-        amchi.ts_connectivity(
+        _connect.ts_connectivity(
             Geometry(["H", "H"], [[0, 0, 0], [0.74, 0, 0]]),
             Geometry(["H", "F"], [[0, 0, 0], [0.92, 0, 0]]),
         )

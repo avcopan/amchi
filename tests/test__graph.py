@@ -3,9 +3,8 @@
 import pytest
 from pydantic import ValidationError
 
-from amchi import Connectivity
+from amchi import AtomStereo
 from amchi._graph import (
-    AtomStereo,
     MolGraph,
     connected_components,
     explicit_graph,
@@ -13,6 +12,7 @@ from amchi._graph import (
     product_graph,
     reactant_graph,
 )
+from amchi._types import Connectivity
 
 
 def _graph(record: dict) -> MolGraph:
