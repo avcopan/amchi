@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- The public API mirrors protomol's pipeline and names (D43): `from_geometry` or `from_ts_geometries` gives a `Graph`, `low_t` its stereo candidates (a `StereoGraph`), `with_parities` their local parities from a geometry, and `canonical_string` the string and the atom map. amchi doesn't depend on protomol.
+- **Breaking:** `from_geometry` and `from_ts_geometries` return a `Graph`, not a string; their `stereo` argument is gone (a `Graph` without candidates gives the string without stereo).
+- **Breaking:** `add_bond_candidate(graph, bond, sides=None)` and `remove_candidate(graph, key)` edit a `StereoGraph`, not a `Candidates`.
+- `AtomStereo` and `BondStereo` are public, as the entries of a `StereoGraph`.
+
+### Added
+
+- `Graph` (`symbols`, `bonds`, `breaking`, `forming`, `charge`, with protomol's bond convention: `bonds` is every bond) and `StereoGraph` (adds `atom_stereo` and `bond_stereo`). `low_t`, `with_parities` and `canonical_string` accept any object with protomol's fields, so a protomol `MolGraph` or `ReactionGraph` goes straight in.
+- `low_t`, `with_parities` and `canonical_string`.
+- The atom map: `canonical_string` returns, with the string, the input index of each canonical atom, the hydrogens left out of the string last.
+- `canonical_string(graph, directed=False)`: a direction-free TS string, whose `r` layer is `r2` for every TS, including those whose two directions are equal (D44). A TS and its reverse get one value.
+- `UnsupportedChargeError`: `low_t` raises it for a charged graph.
+
+### Removed
+
+- `string`: use `canonical_string` (the three-input core is private).
+- `candidates`: use `low_t`.
+- `connectivity`: use `from_geometry`.
+- `ts_connectivity`: use `from_ts_geometries`.
+- `parity_margins` and `ParityMargins` (private now).
+- `Connectivity` and `Candidates`: use `Graph` and `StereoGraph`.
+- `Bond`.
+
 ### Intended differences from the old AMChI
 
 - Para-stereocenters get `t` and `b` entries: a ring stereocenter whose two ring neighbors are equivalent, as in cis- and trans-1,3-dimethylcyclobutane, 1,4-dimethylcyclohexane and bicyclo[3.3.0]octane, which the old AMChI gives one string. A candidate counts if its neighbors keep exactly one tied pair joined in a ring through it, and the candidates of a ring system are kept if flipping any one of them changes the form. They add Schneider's dependent-chirality invariant to the refinement, and those still tied get their parity during the tie-breaking (D32, D33). The `c` layer can differ too, since the stereo splits the ring atoms before numbering, so the string with `stereo=False` is no longer always the stereo string without its stereo layers. A component without a para-stereocenter keeps its string; 12 of the 600 sampled species change, among them ring NH groups (cis or trans to a substituent, under the old convention that a pyramidal N is a stereocenter) and bicyclic bridgeheads. A pyramidal ring N and every bridgehead count, including the cages whose in/out isomer is physically impossible: the test is topological. The prefix stays `AMChI=2S`.

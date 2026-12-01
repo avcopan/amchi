@@ -8,10 +8,12 @@ import numpy as np
 import pytest
 from numpy.typing import ArrayLike
 
-from amchi import Candidates, Connectivity, IllDefinedParityError, candidates
+from amchi import IllDefinedParityError
+from amchi._candidates import candidates
 from amchi._canon import CanonicalForm, _first_pass_parities, canonical_forms
 from amchi._graph import MolGraph, explicit_graph, implicit_graph
 from amchi._parity import stereo_graph
+from amchi._types import Candidates, Connectivity
 
 DATA = Path(__file__).parent / "data"
 

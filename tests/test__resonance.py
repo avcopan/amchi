@@ -6,10 +6,10 @@ from dataclasses import dataclass
 import pytest
 from numpy.typing import ArrayLike
 
-import amchi
-from amchi import Connectivity
+from amchi import _connect
 from amchi._graph import Atom, MolGraph, explicit_graph, implicit_graph
 from amchi._resonance import pi_systems, rigid_planar_bonds, unsaturations
+from amchi._types import Connectivity
 
 MAX_SECONDS = 0.05
 
@@ -144,7 +144,7 @@ def test__rigid_planar_bonds__speed(hand_cases: dict[str, list[dict]]) -> None:
     for case in hand_cases["scaling"]:
         geometry = Geometry(case["symbols"], case["xyz"])
         graphs[case["id"]] = explicit_graph(
-            case["symbols"], amchi.connectivity(geometry)
+            case["symbols"], _connect.connectivity(geometry)
         )
     assert len(graphs) == 18
     for name, graph in graphs.items():

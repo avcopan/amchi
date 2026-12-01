@@ -15,8 +15,7 @@ import networkx as nx
 import pytest
 from numpy.typing import ArrayLike
 
-import amchi
-from amchi import Candidates, Connectivity
+from amchi import _candidates, _connect
 from amchi._canon import canonical_forms
 from amchi._graph import MolGraph, explicit_graph, implicit_graph
 from amchi._layers import (
@@ -28,6 +27,7 @@ from amchi._layers import (
     h_layer,
 )
 from amchi._parity import stereo_graph
+from amchi._types import Candidates, Connectivity
 
 
 @dataclass
@@ -154,8 +154,8 @@ def test__layers__hand_cases(
         assert f"hand_cases:{group}" not in low_t
         for case in hand_cases[group]:
             geometry = Geometry(case["symbols"], case["xyz"])
-            connectivity = amchi.connectivity(geometry)
-            candidates = amchi.candidates(case["symbols"], connectivity)
+            connectivity = _connect.connectivity(geometry)
+            candidates = _candidates.candidates(case["symbols"], connectivity)
             graph = _graph(case["symbols"], case["xyz"], connectivity, candidates)
             assert _layers(graph) == _old_layers(case["amchi"]), case["id"]
 

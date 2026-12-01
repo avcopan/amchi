@@ -3,7 +3,8 @@
 import pytest
 from pydantic import ValidationError
 
-from amchi import AmchiError, Candidates, Connectivity, IllDefinedParityError
+from amchi import AmchiError, IllDefinedParityError
+from amchi._types import Candidates, Connectivity
 
 
 def test__connectivity() -> None:

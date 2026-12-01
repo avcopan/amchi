@@ -13,8 +13,8 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, Field
 
-from ._graph import AtomStereo, BondStereo, MolGraph
-from ._types import Bond, Candidates, GeometryLike
+from ._graph import MolGraph, with_stereo
+from ._types import AtomStereo, Bond, BondStereo, Candidates, GeometryLike
 
 type _Coordinates = NDArray[np.float64]
 
@@ -29,8 +29,8 @@ class ParityMargins(BaseModel, frozen=True):
     across it: 1 when planar, 0 at 90°.
 
     Examples:
-        >>> import amchi
-        >>> amchi.ParityMargins(atoms={0: 3.08}, bonds={}).atoms
+        >>> from amchi._parity import ParityMargins
+        >>> ParityMargins(atoms={0: 3.08}, bonds={}).atoms
         {0: 3.08}
     """
 
@@ -39,17 +39,15 @@ class ParityMargins(BaseModel, frozen=True):
     reverse_atoms: dict[int, float] = Field(default_factory=dict)
 
 
-def stereo_graph(
-    graph: MolGraph, geometry: GeometryLike, candidates: Candidates
-) -> MolGraph:
-    """Write each candidate's neighbors and local parities on the graph, in place.
-
-    Each candidate atom must be a node of the graph, and each candidate bond an edge.
-    """
+def local_stereo(
+    geometry: GeometryLike, candidates: Candidates
+) -> tuple[dict[int, AtomStereo], dict[Bond, BondStereo]]:
+    """Each candidate's neighbors and local parities, read from the coordinates."""
     coordinates = _coordinates(geometry)
+    atom_stereo = {}
     for atom, neighbors in candidates.atoms.items():
         reverse_neighbors = candidates.reverse_atoms.get(atom)
-        graph.nodes[atom]["stereo"] = AtomStereo(
+        atom_stereo[atom] = AtomStereo(
             neighbors=neighbors,
             parity=_atom_parity(coordinates, atom, neighbors),
             reverse_neighbors=reverse_neighbors,
@@ -57,29 +55,38 @@ def stereo_graph(
             if reverse_neighbors is None
             else _atom_parity(coordinates, atom, reverse_neighbors),
         )
+    bond_stereo = {}
     for bond, sides in candidates.bonds.items():
         parities = tuple(
             tuple(_bond_parity(coordinates, bond, n0, n1) for n1 in sides[1])
             for n0 in sides[0]
         )
-        graph.edges[bond]["stereo"] = BondStereo(neighbors=sides, parities=parities)
-    return graph
+        bond_stereo[bond] = BondStereo(neighbors=sides, parities=parities)
+    return atom_stereo, bond_stereo
+
+
+def stereo_graph(
+    graph: MolGraph, geometry: GeometryLike, candidates: Candidates
+) -> MolGraph:
+    """Write each candidate's neighbors and local parities on the graph, in place."""
+    return with_stereo(graph, *local_stereo(geometry, candidates))
 
 
 def parity_margins(geometry: GeometryLike, candidates: Candidates) -> ParityMargins:
     """How nearly planar each candidate is, as a diagnostic.
 
     Examples:
-        >>> import amchi
         >>> from types import SimpleNamespace
+        >>> from amchi._parity import parity_margins
+        >>> from amchi._types import Candidates
         >>> methane = SimpleNamespace(
         ...     symbols=["C", "H", "H", "H", "H"],
         ...     coordinates=[
         ...         [0, 0, 0], [1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]
         ...     ],
         ... )
-        >>> candidates = amchi.Candidates(atoms={0: (1, 2, 3, 4)})
-        >>> round(amchi.parity_margins(methane, candidates).atoms[0], 2)
+        >>> candidates = Candidates(atoms={0: (1, 2, 3, 4)})
+        >>> round(parity_margins(methane, candidates).atoms[0], 2)
         3.08
     """
     coordinates = _coordinates(geometry)

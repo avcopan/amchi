@@ -45,19 +45,20 @@ def candidates(symbols: Sequence[str], connectivity: Connectivity) -> Candidates
     reaching the bond through its listed neighbors only.
 
     Examples:
-        >>> import amchi
+        >>> from amchi._candidates import candidates
+        >>> from amchi._types import Connectivity
         >>> # CHFClBr and FN=NF
-        >>> connectivity = amchi.Connectivity(bonds=[(0, 1), (0, 2), (0, 3), (0, 4)])
-        >>> amchi.candidates(["C", "F", "Cl", "Br", "H"], connectivity).atoms
+        >>> connectivity = Connectivity(bonds=[(0, 1), (0, 2), (0, 3), (0, 4)])
+        >>> candidates(["C", "F", "Cl", "Br", "H"], connectivity).atoms
         {0: (4, 1, 2, 3)}
-        >>> connectivity = amchi.Connectivity(bonds=[(0, 1), (1, 2), (2, 3)])
-        >>> amchi.candidates(["F", "N", "N", "F"], connectivity).bonds
+        >>> connectivity = Connectivity(bonds=[(0, 1), (1, 2), (2, 3)])
+        >>> candidates(["F", "N", "N", "F"], connectivity).bonds
         {(1, 2): ((0,), (3,))}
         >>> # An F atom moves from one C of CH3F to the other in the TS F...CH3...F
-        >>> connectivity = amchi.Connectivity(
+        >>> connectivity = Connectivity(
         ...     bonds=[(0, 1), (0, 2), (0, 3)], breaking=[(0, 4)], forming=[(0, 5)]
         ... )
-        >>> result = amchi.candidates(["C", "H", "H", "H", "F", "F"], connectivity)
+        >>> result = candidates(["C", "H", "H", "H", "F", "F"], connectivity)
         >>> result.atoms, result.reverse_atoms
         ({0: (1, 2, 3, 4)}, {0: (1, 2, 3, 5)})
     """
@@ -164,9 +165,10 @@ def add_bond_candidate(
         ValueError: The pair isn't a bond, or one of its atoms has no other neighbor.
 
     Examples:
-        >>> import amchi
-        >>> connectivity = amchi.Connectivity(bonds=[(0, 1), (1, 2), (2, 3)])
-        >>> amchi.add_bond_candidate(amchi.Candidates(), connectivity, (2, 1)).bonds
+        >>> from amchi._candidates import add_bond_candidate
+        >>> from amchi._types import Candidates, Connectivity
+        >>> connectivity = Connectivity(bonds=[(0, 1), (1, 2), (2, 3)])
+        >>> add_bond_candidate(Candidates(), connectivity, (2, 1)).bonds
         {(1, 2): ((0,), (3,))}
     """
     i, j = key = _bond_key(bond)
@@ -191,13 +193,14 @@ def remove_candidate(candidates: Candidates, key: int | Collection[int]) -> Cand
         KeyError: It isn't a candidate.
 
     Examples:
-        >>> import amchi
-        >>> candidates = amchi.Candidates(
+        >>> from amchi._candidates import remove_candidate
+        >>> from amchi._types import Candidates
+        >>> candidates = Candidates(
         ...     atoms={0: (1, 2, 3)}, bonds={(4, 5): ([6], [7])}
         ... )
-        >>> amchi.remove_candidate(candidates, 0)
+        >>> remove_candidate(candidates, 0)
         Candidates(atoms={}, reverse_atoms={}, bonds={(4, 5): ((6,), (7,))})
-        >>> amchi.remove_candidate(candidates, (5, 4))
+        >>> remove_candidate(candidates, (5, 4))
         Candidates(atoms={0: (1, 2, 3)}, reverse_atoms={}, bonds={})
     """
     atoms, bonds = dict(candidates.atoms), dict(candidates.bonds)

@@ -23,13 +23,13 @@ def connectivity(geometry: GeometryLike) -> Connectivity:
     before any bond is removed, as in the old code.
 
     Examples:
-        >>> import amchi
         >>> from types import SimpleNamespace
+        >>> from amchi._connect import connectivity
         >>> water = SimpleNamespace(
         ...     symbols=["O", "H", "H"],
         ...     coordinates=[[0, 0, 0], [0.96, 0, 0], [-0.24, 0.93, 0]],
         ... )
-        >>> amchi.connectivity(water).bonds
+        >>> connectivity(water).bonds
         ((0, 1), (0, 2))
     """
     symbols = list(geometry.symbols)
@@ -71,8 +71,8 @@ def ts_connectivity(
     side only is breaking, and one on the product side only is forming.
 
     Examples:
-        >>> import amchi
         >>> from types import SimpleNamespace
+        >>> from amchi._connect import ts_connectivity
         >>> # H + H2 -> H2 + H
         >>> reactant = SimpleNamespace(
         ...     symbols=["H", "H", "H"],
@@ -82,7 +82,7 @@ def ts_connectivity(
         ...     symbols=["H", "H", "H"],
         ...     coordinates=[[0, 0, 0], [2.26, 0, 0], [3, 0, 0]],
         ... )
-        >>> connectivity = amchi.ts_connectivity(reactant, product)
+        >>> connectivity = ts_connectivity(reactant, product)
         >>> connectivity.breaking, connectivity.forming
         (((0, 1),), ((1, 2),))
     """

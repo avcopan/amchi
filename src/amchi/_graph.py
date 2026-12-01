@@ -10,7 +10,8 @@ from typing import Literal
 import networkx as nx
 from pydantic import BaseModel
 
-from ._types import Connectivity
+from ._types import AtomStereo, BondStereo, Connectivity
+from ._types import Bond as BondKey
 
 
 # The engine
@@ -38,30 +39,6 @@ class Graph[NodeT: Node, EdgeT: Edge](nx.Graph):
 
 
 # The fields of a molecular graph
-class AtomStereo(BaseModel, frozen=True):
-    """The stereo of an atom candidate: its neighbors and its local parity.
-
-    A TS atom with product-side neighbors of its own (`Candidates.reverse_atoms`) also
-    has those and their local parity, used when the TS is read reversed.
-    """
-
-    neighbors: tuple[int, ...]
-    parity: bool | None  # None: ill-defined
-    reverse_neighbors: tuple[int, ...] | None = None
-    reverse_parity: bool | None = None
-
-
-class BondStereo(BaseModel, frozen=True):
-    """The stereo of a bond candidate: the neighbors of each end and a parity table.
-
-    `parities[i][j]` is the local parity with `neighbors[0][i]` and `neighbors[1][j]`
-    as the reference neighbors (D27).
-    """
-
-    neighbors: tuple[tuple[int, ...], tuple[int, ...]]
-    parities: tuple[tuple[bool | None, ...], ...]  # None: ill-defined
-
-
 class Atom(Node):
     """An atom, with its implicit hydrogens and, for a candidate, its stereo."""
 
@@ -96,6 +73,22 @@ def explicit_graph(symbols: Sequence[str], connectivity: Connectivity) -> MolGra
     ):
         for i, j in pairs:
             graph.add_edge(i, j, **dict(Bond(change=change)))
+    return graph
+
+
+def with_stereo(
+    graph: MolGraph,
+    atom_stereo: dict[int, AtomStereo],
+    bond_stereo: dict[BondKey, BondStereo],
+) -> MolGraph:
+    """Write the candidates' stereo on the graph, in place.
+
+    Each candidate atom must be a node of the graph, and each candidate bond an edge.
+    """
+    for atom, stereo in atom_stereo.items():
+        graph.nodes[atom]["stereo"] = stereo
+    for bond, stereo in bond_stereo.items():
+        graph.edges[bond]["stereo"] = stereo
     return graph
 
 
