@@ -82,6 +82,9 @@ addopts = [
     "--cov-report=term-missing",
     "--cov-report=html",
 ]
+markers = [
+    "slow: skipped by the pre-commit hook (CI runs them)",
+]
 doctest_optionflags = "NORMALIZE_WHITESPACE"
 
 # Pytest-cov configurations
