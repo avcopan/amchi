@@ -3,7 +3,7 @@
 amchi computes the AMChI string of a species (minimum) or a transition state from a 3D structure.
 It is a small, standalone rewrite of the AMChI of the old AutoMol, and it is temporary: the Rust StereoMolGraph is meant to replace it.
 Read `CONTRIBUTING.md` for the workflow and the design rules (the flat API, the naming rules, the import layers, how the tests use the old AutoMol).
-`.claude/skills/` and `.claude/rules/` come from the copier template.
+`.claude/skills/` comes from the copier template.
 
 ## Commands
 
